@@ -1,19 +1,28 @@
 import 'package:material_ui/material_ui.dart';
+import 'package:myportofolio_mobile/models/experience.dart';
+import 'package:myportofolio_mobile/screens/experience_list_screen.dart';
+import 'package:myportofolio_mobile/services/api_client.dart';
+import 'package:myportofolio_mobile/services/auth_state.dart';
 import 'package:myportofolio_mobile/utils/experience_validators.dart';
+import 'package:myportofolio_mobile/widgets/auth_guard.dart';
 import 'package:myportofolio_mobile/widgets/left_drawer.dart';
+import 'package:provider/provider.dart';
 
-/// Halaman formulir untuk menambahkan data pengalaman (*Experience*) baru.
-///
-/// Field dan aturan validasi mengikuti model `Experience` pada backend Django:
-/// - `title`: wajib diisi, maks. 255 karakter.
-/// - `category`: dropdown 6 kategori pengalaman.
-/// - `description`: wajib diisi (multiline).
-/// - `started_at`: wajib dipilih melalui `showDatePicker()`.
-/// - `is_ongoing`: toggle untuk menandai pengalaman masih berlangsung.
-/// - `ended_at`: opsional melalui `showDatePicker()`, nonaktif saat *ongoing*,
-///   dan harus >= `started_at`.
+/// Halaman formulir untuk menambahkan atau mengubah data pengalaman (*Experience*)
+/// yang terintegrasi dengan endpoint terautentikasi Django REST Framework.
 class ExperienceFormPage extends StatefulWidget {
-  const ExperienceFormPage({super.key});
+  const ExperienceFormPage({
+    super.key,
+    this.initialExperience,
+    this.openedFromList = false,
+  });
+
+  /// Jika diisi, formulir berjalan dalam mode edit (`PATCH`).
+  final Experience? initialExperience;
+
+  /// Menandai apakah halaman dibuka dari `ExperienceListScreen` agar tombol
+  /// "Lihat Daftar" cukup melakukan `Navigator.pop(context, true)`.
+  final bool openedFromList;
 
   @override
   State<ExperienceFormPage> createState() => _ExperienceFormPageState();
@@ -29,11 +38,30 @@ class _ExperienceFormPageState extends State<ExperienceFormPage> {
   final TextEditingController _titleController = TextEditingController();
   final TextEditingController _descriptionController = TextEditingController();
 
-  String _category = ExperienceValidators.categories.first;
+  late String _category;
   DateTime? _startedAt;
   DateTime? _endedAt;
   bool _isOngoing = false;
+  bool _isSubmitting = false;
   AutovalidateMode _autovalidateMode = AutovalidateMode.disabled;
+
+  bool get _isEditMode => widget.initialExperience != null;
+
+  @override
+  void initState() {
+    super.initState();
+    final Experience? initial = widget.initialExperience;
+    if (initial != null) {
+      _titleController.text = initial.title;
+      _descriptionController.text = initial.description;
+      _category = ExperienceValidators.normalizeCategoryKey(initial.category);
+      _startedAt = initial.startedAtDate;
+      _endedAt = initial.endedAtDate;
+      _isOngoing = initial.effectiveIsOngoing;
+    } else {
+      _category = ExperienceValidators.categoryOptions.keys.first;
+    }
+  }
 
   @override
   void dispose() {
@@ -57,7 +85,6 @@ class _ExperienceFormPageState extends State<ExperienceFormPage> {
         _startedAt = picked;
       });
       _startDateFieldKey.currentState?.didChange(picked);
-      // Re-validasi tanggal selesai agar urutan tanggal langsung terverifikasi.
       if (_endedAt != null) {
         _endDateFieldKey.currentState?.validate();
       }
@@ -89,7 +116,7 @@ class _ExperienceFormPageState extends State<ExperienceFormPage> {
     _titleController.clear();
     _descriptionController.clear();
     setState(() {
-      _category = ExperienceValidators.categories.first;
+      _category = ExperienceValidators.categoryOptions.keys.first;
       _startedAt = null;
       _endedAt = null;
       _isOngoing = false;
@@ -99,8 +126,8 @@ class _ExperienceFormPageState extends State<ExperienceFormPage> {
     _endDateFieldKey.currentState?.didChange(null);
   }
 
-  /// Memvalidasi seluruh input dan menampilkan `AlertDialog` ringkasan jika valid.
-  void _submitForm() {
+  /// Memvalidasi input, memeriksa autentikasi, dan mengirim `POST`/`PATCH` ke DRF.
+  Future<void> _submitForm() async {
     final bool isValid = _formKey.currentState?.validate() ?? false;
     if (!isValid) {
       setState(() {
@@ -109,55 +136,178 @@ class _ExperienceFormPageState extends State<ExperienceFormPage> {
       return;
     }
 
-    final String title = _titleController.text.trim();
-    final String description = _descriptionController.text.trim();
+    final authState = context.read<AuthState>();
+    final apiClient = context.read<ApiClient>();
+
+    final loggedIn = await ensureLoggedIn(context);
+    if (!mounted || !loggedIn) return;
+
+    final token = authState.token;
+    if (token == null) return;
+
     final DateTime startDate = _startedAt!;
-    final String startDateText = ExperienceValidators.formatDate(startDate);
-    final String endDateText = _isOngoing
-        ? 'Masih berlangsung (Present)'
-        : (_endedAt != null ? ExperienceValidators.formatDate(_endedAt!) : '-');
-    final String durationText = ExperienceValidators.formatDuration(
-      startDate,
-      _endedAt,
-      isOngoing: _isOngoing,
+    final Experience payload = Experience(
+      title: _titleController.text.trim(),
+      category: _category,
+      description: _descriptionController.text.trim(),
+      startedAt: ExperienceValidators.toIsoDate(startDate),
+      endedAt: _isOngoing || _endedAt == null
+          ? null
+          : ExperienceValidators.toIsoDate(_endedAt!),
     );
 
-    showDialog<void>(
-      context: context,
-      builder: (BuildContext dialogContext) {
-        return AlertDialog(
-          title: const Text('Experience berhasil ditambahkan!'),
-          content: SingleChildScrollView(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Text('Judul: $title'),
-                const SizedBox(height: 4.0),
-                Text('Kategori: $_category'),
-                const SizedBox(height: 4.0),
-                Text('Deskripsi: $description'),
-                const SizedBox(height: 4.0),
-                Text('Tanggal Mulai: $startDateText'),
-                const SizedBox(height: 4.0),
-                Text('Tanggal Selesai: $endDateText'),
-                const SizedBox(height: 4.0),
-                Text('Durasi: $durationText'),
-              ],
+    setState(() {
+      _isSubmitting = true;
+    });
+
+    try {
+      if (_isEditMode) {
+        final Experience updated = await apiClient.updateExperience(
+          widget.initialExperience!.id!,
+          payload,
+          token: token,
+        );
+        if (!mounted) return;
+
+        ScaffoldMessenger.of(context)
+          ..hideCurrentSnackBar()
+          ..showSnackBar(
+            const SnackBar(content: Text('Experience berhasil diperbarui!')),
+          );
+        Navigator.pop(context, updated);
+        return;
+      }
+
+      final Experience created = await apiClient.createExperience(
+        payload,
+        token: token,
+      );
+      if (!mounted) return;
+
+      setState(() {
+        _isSubmitting = false;
+      });
+
+      final DateTime createdStart = created.startedAtDate ?? startDate;
+      final DateTime? createdEnd = created.endedAtDate;
+      final bool createdOngoing = created.effectiveIsOngoing;
+      final String startDateText = ExperienceValidators.formatDate(
+        createdStart,
+      );
+      final String endDateText = createdOngoing
+          ? 'Masih berlangsung (Present)'
+          : (createdEnd != null
+                ? ExperienceValidators.formatDate(createdEnd)
+                : '-');
+      final String durationText = ExperienceValidators.formatDuration(
+        createdStart,
+        createdEnd,
+        isOngoing: createdOngoing,
+      );
+
+      final String? action = await showDialog<String>(
+        context: context,
+        builder: (BuildContext dialogContext) {
+          return AlertDialog(
+            title: const Text('Experience berhasil ditambahkan!'),
+            content: SingleChildScrollView(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text('Judul: ${created.title}'),
+                  const SizedBox(height: 4.0),
+                  Text('Kategori: ${created.displayCategory}'),
+                  const SizedBox(height: 4.0),
+                  Text('Deskripsi: ${created.description}'),
+                  const SizedBox(height: 4.0),
+                  Text('Tanggal Mulai: $startDateText'),
+                  const SizedBox(height: 4.0),
+                  Text('Tanggal Selesai: $endDateText'),
+                  const SizedBox(height: 4.0),
+                  Text('Durasi: $durationText'),
+                ],
+              ),
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(dialogContext, 'add_more'),
+                child: const Text('Tambah Lagi'),
+              ),
+              ElevatedButton(
+                onPressed: () => Navigator.pop(dialogContext, 'view_list'),
+                child: const Text('Lihat Daftar'),
+              ),
+            ],
+          );
+        },
+      );
+
+      if (!mounted) return;
+      if (action == 'view_list') {
+        if (widget.openedFromList) {
+          Navigator.pop(context, true);
+        } else {
+          await Navigator.pushReplacement(
+            context,
+            MaterialPageRoute(builder: (_) => const ExperienceListScreen()),
+          );
+        }
+      } else {
+        _resetForm();
+      }
+    } on ApiException catch (e) {
+      if (!mounted) return;
+      if (e.statusCode == 401) {
+        await authState.logout();
+        if (!mounted) return;
+        ScaffoldMessenger.of(context)
+          ..hideCurrentSnackBar()
+          ..showSnackBar(
+            const SnackBar(
+              content: Text('Sesi berakhir. Silakan login kembali.'),
+            ),
+          );
+        await ensureLoggedIn(context);
+      } else if (e.statusCode == 403) {
+        ScaffoldMessenger.of(context)
+          ..hideCurrentSnackBar()
+          ..showSnackBar(
+            const SnackBar(
+              content: Text(
+                'Anda tidak memiliki izin untuk menyimpan experience (HTTP 403).',
+              ),
+            ),
+          );
+      } else {
+        ScaffoldMessenger.of(context)
+          ..hideCurrentSnackBar()
+          ..showSnackBar(
+            SnackBar(
+              content: Text(
+                'Gagal menyimpan experience (HTTP ${e.statusCode}).',
+              ),
+            ),
+          );
+      }
+    } catch (_) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(
+          const SnackBar(
+            content: Text(
+              'Tidak dapat terhubung ke server. Silakan coba lagi.',
             ),
           ),
-          actions: [
-            TextButton(
-              onPressed: () {
-                Navigator.pop(dialogContext);
-                _resetForm();
-              },
-              child: const Text('OK'),
-            ),
-          ],
         );
-      },
-    );
+    } finally {
+      if (mounted) {
+        setState(() {
+          _isSubmitting = false;
+        });
+      }
+    }
   }
 
   @override
@@ -166,15 +316,20 @@ class _ExperienceFormPageState extends State<ExperienceFormPage> {
 
     return Scaffold(
       appBar: AppBar(
-        title: const Text(
-          'Tambah Experience',
-          style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold),
+        title: Text(
+          _isEditMode ? 'Edit Experience' : 'Tambah Experience',
+          style: const TextStyle(
+            color: Colors.white,
+            fontWeight: FontWeight.bold,
+          ),
         ),
         backgroundColor: primaryColor,
         foregroundColor: Colors.white,
         iconTheme: const IconThemeData(color: Colors.white),
       ),
-      drawer: const LeftDrawer(),
+      drawer: (_isEditMode || widget.openedFromList)
+          ? null
+          : const LeftDrawer(),
       body: SafeArea(
         child: Form(
           key: _formKey,
@@ -211,11 +366,11 @@ class _ExperienceFormPageState extends State<ExperienceFormPage> {
                       borderRadius: BorderRadius.circular(8.0),
                     ),
                   ),
-                  items: ExperienceValidators.categories
+                  items: ExperienceValidators.categoryOptions.entries
                       .map(
-                        (String category) => DropdownMenuItem<String>(
-                          value: category,
-                          child: Text(category),
+                        (entry) => DropdownMenuItem<String>(
+                          value: entry.key,
+                          child: Text(entry.value),
                         ),
                       )
                       .toList(),
@@ -362,14 +517,16 @@ class _ExperienceFormPageState extends State<ExperienceFormPage> {
                 // === Baris Tombol Reset dan Simpan ===
                 Row(
                   children: [
-                    Expanded(
-                      child: OutlinedButton.icon(
-                        onPressed: _resetForm,
-                        icon: const Icon(Icons.refresh),
-                        label: const Text('Reset'),
+                    if (!_isEditMode) ...[
+                      Expanded(
+                        child: OutlinedButton.icon(
+                          onPressed: _isSubmitting ? null : _resetForm,
+                          icon: const Icon(Icons.refresh),
+                          label: const Text('Reset'),
+                        ),
                       ),
-                    ),
-                    const SizedBox(width: 12.0),
+                      const SizedBox(width: 12.0),
+                    ],
                     Expanded(
                       flex: 2,
                       child: ElevatedButton.icon(
@@ -378,9 +535,18 @@ class _ExperienceFormPageState extends State<ExperienceFormPage> {
                           foregroundColor: Colors.white,
                           padding: const EdgeInsets.symmetric(vertical: 14.0),
                         ),
-                        onPressed: _submitForm,
-                        icon: const Icon(Icons.save),
-                        label: const Text('Simpan'),
+                        onPressed: _isSubmitting ? null : _submitForm,
+                        icon: _isSubmitting
+                            ? const SizedBox(
+                                width: 18,
+                                height: 18,
+                                child: CircularProgressIndicator(
+                                  strokeWidth: 2,
+                                  color: Colors.white,
+                                ),
+                              )
+                            : const Icon(Icons.save),
+                        label: Text(_isEditMode ? 'Perbarui' : 'Simpan'),
                       ),
                     ),
                   ],
