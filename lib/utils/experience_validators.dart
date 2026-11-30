@@ -14,7 +14,17 @@ class ExperienceValidators {
   /// Batas maksimum karakter judul sesuai `CharField(max_length=255)`.
   static const int maxTitleLength = 255;
 
-  /// Pilihan kategori pengalaman sesuai `EXPERIENCE_CHOICES` pada model Django.
+  /// Pemetaan nilai *choice key* DRF (`EXPERIENCE_CHOICES`) ke label tampilan.
+  static const Map<String, String> categoryOptions = {
+    'full-time': 'Full-Time',
+    'part-time': 'Part-Time',
+    'internship': 'Internship',
+    'research': 'Research',
+    'volunteer': 'Volunteer',
+    'freelance': 'Freelance',
+  };
+
+  /// Daftar label kategori pengalaman sesuai `EXPERIENCE_CHOICES` pada model Django.
   static const List<String> categories = [
     'Full-Time',
     'Part-Time',
@@ -23,6 +33,42 @@ class ExperienceValidators {
     'Volunteer',
     'Freelance',
   ];
+
+  /// Mengembalikan label tampilan untuk *choice key* kategori DRF.
+  static String categoryLabel(String value) {
+    final String normalized = value.trim().toLowerCase();
+    return categoryOptions[normalized] ?? value;
+  }
+
+  /// Menormalkan nilai kategori (baik label maupun *key*) ke *choice key* DRF.
+  static String normalizeCategoryKey(String value) {
+    final String normalized = value.trim().toLowerCase();
+    if (categoryOptions.containsKey(normalized)) {
+      return normalized;
+    }
+    return categoryOptions.keys.first;
+  }
+
+  /// Memformat [DateTime] menjadi string tanggal ISO-8601 (`YYYY-MM-DD`) untuk
+  /// `DateField` pada Django REST Framework.
+  static String toIsoDate(DateTime date) {
+    final String year = date.year.toString().padLeft(4, '0');
+    final String month = date.month.toString().padLeft(2, '0');
+    final String day = date.day.toString().padLeft(2, '0');
+    return '$year-$month-$day';
+  }
+
+  /// Mem-parsing string tanggal ISO-8601 (`YYYY-MM-DD`) menjadi [DateTime].
+  static DateTime? parseIsoDate(String? raw) {
+    if (raw == null || raw.trim().isEmpty) {
+      return null;
+    }
+    final DateTime? parsed = DateTime.tryParse(raw.trim());
+    if (parsed == null) {
+      return null;
+    }
+    return DateTime(parsed.year, parsed.month, parsed.day);
+  }
 
   /// Daftar singkatan nama bulan dalam bahasa Indonesia untuk format tanggal.
   static const List<String> _monthNames = [
