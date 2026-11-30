@@ -1,5 +1,7 @@
 # MyPortfolio Mobile
 
+[![CI](https://github.com/ahsanrifqi02-a/myportofolio_mobile/actions/workflows/main.yaml/badge.svg)](https://github.com/ahsanrifqi02-a/myportofolio_mobile/actions/workflows/main.yaml)
+
 Aplikasi mobile berbasis **Flutter** untuk menampilkan dan mengelola portofolio pribadi sebagai bagian dari mata kuliah **Pemrograman Berbasis Platform (CSGE602022)**, Fakultas Ilmu Komputer Universitas Indonesia.
 
 | Atribut | Informasi |
@@ -7,12 +9,14 @@ Aplikasi mobile berbasis **Flutter** untuk menampilkan dan mengelola portofolio 
 | **Nama** | Ahsan Rifqi Prasetyo |
 | **NPM** | 2506624266 |
 | **Kelas** | PBP F |
+| **Backend Repository** | [ahsanrifqi02-a/myportofolio](https://github.com/ahsanrifqi02-a/myportofolio) |
+| **Deployed Backend (PWS)** | [https://ahsan-rifqi-myportofolio.pbp.cs.ui.ac.id](https://ahsan-rifqi-myportofolio.pbp.cs.ui.ac.id) |
 
 ---
 
 ## Cara Menjalankan Proyek
 
-1. Pastikan Flutter SDK sudah terpasang (`flutter doctor`).
+1. Pastikan Flutter SDK sudah terpasang (`flutter doctor`) dan backend Django ([myportofolio](https://github.com/ahsanrifqi02-a/myportofolio)) berjalan lokal (`python manage.py runserver`) atau menggunakan URL PWS.
 2. Clone repositori dan masuk ke folder proyek:
    ```bash
    git clone https://github.com/ahsanrifqi02-a/myportofolio_mobile.git
@@ -22,19 +26,29 @@ Aplikasi mobile berbasis **Flutter** untuk menampilkan dan mengelola portofolio 
    ```bash
    flutter pub get
    ```
-4. Jalankan analisis kode dan *widget test*:
+4. Hasilkan berkas serialisasi JSON (`*.g.dart`) menggunakan `build_runner` (berkas `*.g.dart` diabaikan di `.gitignore`):
    ```bash
+   dart run build_runner build --delete-conflicting-outputs
+   ```
+5. Jalankan pemeriksaan format, analisis kode, dan *unit/widget test*:
+   ```bash
+   dart format --output=none --set-exit-if-changed .
    flutter analyze
    flutter test
    ```
-5. Jalankan aplikasi:
-   ```bash
-   flutter run
-   ```
-   Untuk menguji pada browser Chrome:
-   ```bash
-   flutter run -d chrome
-   ```
+6. Jalankan aplikasi dengan menentukan `API_BASE_URL` sesuai target perangkat (default: `http://10.0.2.2:8000` untuk emulator Android):
+   - **Android Emulator (backend lokal):**
+     ```bash
+     flutter run
+     ```
+   - **Browser Chrome / Web (backend lokal):**
+     ```bash
+     flutter run -d chrome --dart-define=API_BASE_URL=http://localhost:8000
+     ```
+   - **Terhubung ke backend PWS yang telah di-*deploy*:**
+     ```bash
+     flutter run -d chrome --dart-define=API_BASE_URL=https://ahsan-rifqi-myportofolio.pbp.cs.ui.ac.id
+     ```
 
 ---
 
@@ -45,6 +59,8 @@ Aplikasi mobile berbasis **Flutter** untuk menampilkan dan mengelola portofolio 
 | **Tutorial 08 & Tugas 7** | Dasar Flutter & Tata Letak | Inisialisasi proyek Flutter, `MyHomePage`, 3 `InfoCard` identitas pemilik portofolio, serta 7 `ItemCard` berwarna unik dengan umpan balik `SnackBar`. |
 | **Tutorial 09** | Navigasi, Drawer, & Form Proyek | Pemisahan struktur ke `lib/screens/` dan `lib/widgets/`, pembuatan `LeftDrawer` (`Home`, `Add Project`), serta `ProjectFormPage` lengkap dengan validasi dan `AlertDialog`. |
 | **Tugas 8** | Form Experience, Date Picker, & Validasi Modular | Pembuatan `ExperienceFormPage` (`lib/screens/experience_form.dart`), pemisahan validator ke `lib/utils/experience_validators.dart`, penambahan kartu `Tambah Experience` dan opsi `Add Experience` di `LeftDrawer`, penyelarasan tema global, perbaikan *overflow* layar ponsel, serta *unit* & *widget tests*. |
+| **Tutorial 10** | Integrasi Backend DRF, Token Auth, & CI/CD | Model `Project` (`@JsonSerializable`), `ApiClient`, `AuthState` + `MultiProvider`, `LoginScreen`, `ensureLoggedIn`, `ProjectListScreen`, `ProjectDetailScreen`, refactor `ProjectFormPage` ke `POST /api/v1/projects/`, serta workflow GitHub Actions (`very_good_workflows` + `app-release-apk`). |
+| **Tugas 9** | Integrasi Penuh Experience (CRUD) & Autentikasi | Model `Experience` (`@JsonSerializable` + `build_runner`), perluasan `ApiClient` (`GET`/`POST`/`PATCH`/`DELETE` `/api/v1/experience/`), `ExperienceListScreen` & `ExperienceDetailScreen`, refactor `ExperienceFormPage` terautentikasi dengan penanganan `401`/`403`, wiring navigasi, badge CI, serta *unit* & *widget test* `MockClient`. |
 
 ---
 
@@ -167,6 +183,54 @@ Aplikasi mobile berbasis **Flutter** untuk menampilkan dan mengelola portofolio 
 
 ---
 
+### Tugas 9
+
+1. **Mengapa kita menggunakan `@JsonSerializable(fieldRename: FieldRename.snake)` dan `@JsonKey(includeToJson: false)` alih-alih mengirim objek `Map<String, dynamic>` mentah langsung dari *widget*, serta satu *bug* yang dicegah pada model `Experience`:**
+
+   - **Keunggulan `@JsonSerializable(fieldRename: FieldRename.snake)`:**
+     - **Keamanan tipe pada *compile-time* (*type safety*):** Seluruh properti model `Experience` (`title`, `category`, `description`, `startedAt`, `endedAt`, `starCount`, dst.) tervalidasi oleh kompiler Dart, bukan bergantung pada *string key* dan nilai `dynamic` yang rawan salah ketik atau salah tipe saat *runtime*.
+     - **Translasi konvensi penamaan otomatis:** Dart menggunakan konvensi `camelCase` (`startedAt`, `endedAt`, `categoryDisplay`, `isOngoing`), sedangkan serializer Django REST Framework menggunakan `snake_case` (`started_at`, `ended_at`, `category_display`, `is_ongoing`). `FieldRename.snake` memetakan keduanya secara otomatis di `experience.g.dart` sehingga lapisan UI dan layanan tetap bersih.
+   - **Peran `@JsonKey(includeToJson: false)`:** Field yang ditetapkan atau dihitung oleh server — seperti `id` (UUID *primary key*), `category_display`, `is_ongoing`, `star_count`, `is_starred`, dan `starred_by_names` — tetap di-deserialize pada `fromJson()` untuk ditampilkan di UI, tetapi otomatis dikecualikan pada `toJson()` saat mengirim `POST`/`PATCH`.
+   - **Satu *bug* konkret yang dicegah pada model `Experience`:** Jika *widget* menyusun `Map<String, dynamic>` mentah secara manual, sangat mudah terjadi *bug* pengiriman key `'startedAt'` / `'endedAt'` (camelCase) alih-alih `'started_at'` / `'ended_at'`, atau ikut mengirim `'id': null` serta `'is_ongoing': true` ke `POST /api/v1/experience/`. Karena field `started_at` dan `ended_at` pada `ExperienceSerializer` bersifat *nullable*, DRF akan diam-diam mengabaikan key camelCase yang salah ketik dan menyimpan `started_at = null` tanpa melempar *error* — merusak data tanggal serta perhitungan durasi di `ExperienceDetailScreen`. Dengan `@JsonSerializable(fieldRename: FieldRename.snake)` dan `@JsonKey(includeToJson: false)`, *payload* JSON yang dihasilkan selalu akurat sesuai kontrak serializer DRF.
+
+2. **Mengapa `Future` yang diteruskan ke `FutureBuilder` harus diinisialisasi di dalam `initState()` alih-alih langsung di dalam `build()`, dan mengapa `ApiClient` sebaiknya melempar `ApiException` daripada mengembalikan `null` pada respons HTTP non-2xx:**
+
+   - **Inisialisasi `Future` di `initState()` vs `build()`:**
+     - Metode `build()` pada Flutter dirancang bersifat murni (*pure*) dan dapat dipanggil berulang kali oleh framework — misalnya saat orientasi layar berubah, animasi berjalan, `SnackBar` muncul, *drawer* dibuka, atau `setState()` dipanggil.
+     - Jika `context.read<ApiClient>().getExperiences()` dipanggil langsung di dalam `build()`, setiap *rebuild* akan memicu permintaan HTTP `GET /api/v1/experience/` yang baru, membuat `FutureBuilder` kembali ke `ConnectionState.waiting`, menimbulkan kedipan *loading* berulang, dan memboroskan kuota jaringan serta beban server.
+     - Dengan menyimpannya pada field `late Future<List<Experience>> _experiencesFuture` di `initState()` (seperti pada `ExperienceListScreen`), permintaan jaringan hanya dijalankan sekali saat layar pertama kali dipasang, dan baru diulang secara terkendali ketika pengguna menarik *pull-to-refresh* atau menekan tombol **Retry** melalui `_reload()`.
+   - **Melempar `ApiException` vs mengembalikan `null`:**
+     - Mengembalikan `null` (atau daftar kosong `[]`) saat terjadi respons HTTP non-2xx menyamarkan kegagalan jaringan/otorisasi seolah-olah data memang kosong atau tidak ada hasil, sehingga menghilangkan informasi penting berupa `statusCode` dan isi pesan *error* dari server.
+     - Dengan melempar `ApiException(response.statusCode, response.body)` melalui `_ensureSuccess()`, `FutureBuilder` otomatis masuk ke cabang `snapshot.hasError` untuk menampilkan pesan kesalahan beserta tombol **Retry**. Selain itu, pada `ExperienceFormPage` dan `ExperienceDetailScreen`, blok `on ApiException catch (e)` dapat membedakan secara presisi antara **`401 Unauthorized`** (menghapus sesi lewat `authState.logout()` dan meminta login ulang melalui `ensureLoggedIn(context)`), **`403 Forbidden`** (menampilkan `SnackBar` bahwa akun tidak memiliki izin), dan kode *error* HTTP lainnya.
+
+3. **Perbandingan `SessionAuthentication` milik Django (Tutorial 04/07) dengan `TokenAuthentication` milik DRF (Tutorial 10), serta alasan `myportofolio_mobile` memakai `TokenAuthentication` sementara `SessionAuthentication` tetap aktif di backend Django:**
+
+   | Aspek | `SessionAuthentication` (Django) | `TokenAuthentication` (DRF) |
+   | :--- | :--- | :--- |
+   | **Mekanisme Kredensial** | *Cookie* `sessionid` yang disimpan dan dikirim otomatis oleh browser, terhubung ke tabel sesi di server. | *Header* HTTP eksplisit `Authorization: Token <key>` pada setiap permintaan terautentikasi. |
+   | **Perlindungan CSRF** | Wajib memeriksa *CSRF token* pada operasi tulis (`POST`/`PATCH`/`DELETE`) karena browser mengirim *cookie* secara otomatis lintas permintaan. | Tidak memerlukan *CSRF token* karena *header* `Authorization` harus disematkan secara eksplisit oleh kode klien (tidak dikirim otomatis oleh browser). |
+   | **Kecocokan Klien** | Sangat ideal untuk aplikasi web tradisional berbasis browser (HTML templates, Django Admin, DRF Browsable API). | Sangat ideal untuk klien *mobile* (Flutter Android/iOS), CLI, atau klien *cross-origin* yang tidak mengelola *cookie jar* browser. |
+   | **Pencabutan Sesi (*Logout*)** | Menghapus *session record* di database dan membersihkan *cookie* browser. | Menghapus baris `authtoken_token` di server (`POST /api/v1/auth/logout/`) dan mengosongkan token di `AuthState`. |
+
+   - **Alasan kombinasi keduanya dipakai:** Aplikasi *mobile* `myportofolio_mobile` memakai `TokenAuthentication` karena `package:http` pada Flutter tidak mengandalkan *cookie* sesi browser maupun alur formulir CSRF; menyertakan `Authorization: Token <key>` dari `AuthState` jauh lebih deterministik, mudah diuji dengan `MockClient`, dan bekerja seragam di Android, iOS, maupun Web. Sementara itu, `SessionAuthentication` tetap diaktifkan pada backend Django agar antarmuka web portofolio (Tugas 1–5), halaman Django Admin (termasuk untuk mengelola/menghapus token saat pengujian `401`), dan DRF Browsable API tetap berfungsi normal melalui login browser.
+
+4. **Peran job `build` (`very_good_workflows`) dan `build_apk` dalam `.github/workflows/main.yaml`, pemeriksaan di balik layar, serta alasan berkas `*.g.dart` dimasukkan ke `.gitignore`:**
+
+   - **Peran job `build` (`VeryGoodOpenSource/very_good_workflows/.github/workflows/flutter_package.yml@v2`):**
+     - Menjadi gerbang kualitas otomatis (*Continuous Integration*) pada setiap `push` ke `main` dan `pull_request`.
+     - Di balik layar, alur ini memasang Flutter SDK dan dependensi (`flutter pub get`), menjalankan langkah `setup` (`dart run build_runner build --delete-conflicting-outputs`) untuk menghasilkan berkas `*.g.dart`, lalu memverifikasi:
+       1. **Format kode** (`dart format --output=none --set-exit-if-changed`),
+       2. **Analisis statis** (`flutter analyze`) untuk memastikan tidak ada *error* maupun peringatan *lint*, dan
+       3. **Pengujian otomatis & cakupan kode** (`flutter test --coverage` dengan mengecualikan `**/*.g.dart` melalui `coverage_excludes`).
+   - **Peran job `build_apk`:**
+     - Dijalankan hanya jika job `build` lulus (`needs: build`) sebagai tahap *Continuous Delivery*.
+     - Menginstal dependensi, menjalankan `build_runner` untuk menghasilkan `*.g.dart`, membangun APK rilis (`flutter build apk --release`, dengan `--dart-define=API_BASE_URL` bila variabel repositori disetel), lalu mengunggah `build/app/outputs/flutter-apk/app-release.apk` sebagai artefak **`app-release-apk`** yang dapat diunduh langsung dari GitHub Actions.
+   - **Mengapa `*.g.dart` dimasukkan ke `.gitignore` meskipun dibutuhkan CI:**
+     - Berkas `*.g.dart` adalah kode hasil generasi deterministik (*derived artifact*) dari anotasi `@JsonSerializable` pada berkas sumber (`project.dart`, `experience.dart`).
+     - Mengabaikannya di Git menjaga riwayat *commit* tetap bersih, mencegah *merge conflict* yang tidak perlu pada kode yang bukan ditulis manusia, serta menghindari risiko berkas hasil generasi tidak sinkron dengan model sumbernya. CI (dan setiap pengembang yang melakukan *clone*) cukup meregenerasinya secara otomatis dan konsisten lewat `dart run build_runner build --delete-conflicting-outputs` sebelum analisis, pengujian, dan pembangunan APK dijalankan.
+
+---
+
 ## AI Disclosure
 
 ### Tugas 7
@@ -189,3 +253,15 @@ Aplikasi mobile berbasis **Flutter** untuk menampilkan dan mengelola portofolio 
   - **Kesadaran versi SDK & API depresiasi:** Tanpa pemeriksaan berkas proyek terlebih dahulu, model AI cenderung menghasilkan impor `package:flutter/material.dart` atau parameter `value:` yang sudah *deprecated* pada `DropdownButtonFormField`; pada proyek ini (Flutter 3.50), seluruh berkas telah diverifikasi memakai `package:material_ui/material_ui.dart` dan `initialValue:` sehingga `flutter analyze` bersih.
   - **Deteksi *overflow* layar ponsel lewat pengujian nyata:** Meskipun tata letak awal tampak normal di ukuran layar desktop/default, penambahan simulasi *viewport* ponsel (`390×740`) pada `widget_test.dart` mengungkap *RenderFlex overflow* pada `InfoCard` (`0.286 px`) dan `ItemCard` (`13–33 px`) di `MyHomePage`, yang kemudian diperbaiki menggunakan `Expanded` dan `Flexible` hingga seluruh 8 pengujian lulus tanpa *overflow*.
   - **Verifikasi manual:** Meninjau langsung seluruh alur navigasi, validasi input, `flutter analyze`, `flutter test`, isi jawaban reflektif `README.md`, serta urutan *commit* sebelum `git push` ke GitHub.
+
+### Tugas 9
+- **Tools:** Antigravity (asisten AI berbasis LLM di IDE).
+- **Strategi *Prompting*:** Menggunakan alur `/plan` dan `/grill-me` agar AI memeriksa backend Django `myportofolio/main/` dan kode Tutorial 10 terlebih dahulu, lalu menyepakati integrasi `Experience` (`GET`/`POST`/`PATCH`/`DELETE`), penanganan `401`, serta *commit roadmap* sebelum implementasi.
+- **Bagian yang Dibantu AI:**
+  - Pembuatan model `@JsonSerializable` `Experience` (`lib/models/experience.dart`), pemetaan kategori/tanggal di `lib/utils/experience_validators.dart`, dan perluasan `ApiClient` di `lib/services/api_client.dart`.
+  - Pembuatan `ExperienceListScreen`, `ExperienceDetailScreen`, refactor `ExperienceFormPage` terautentikasi, serta penyambungan navigasi pada `MyHomePage`, `ItemCard`, dan `LeftDrawer`.
+  - Penulisan *unit* dan *widget tests* `MockClient` di `test/widget_test.dart` serta pembaruan `README.md`.
+- **Analisis Kritis Keterbatasan AI & Perbaikan Manual:**
+  - **Penyelarasan kontrak serializer DRF:** Tanpa memeriksa `myportofolio/main/serializers.py`, kode formulir Tugas 8 masih mengirim label kapital (`Full-Time`) dan objek `DateTime` penuh; setelah diverifikasi, nilai kategori dinormalkan ke *choice key* lowercase (`full-time`) dan tanggal diformat `YYYY-MM-DD` agar tidak ditolak DRF (`400 Bad Request`).
+  - **Deteksi isu lewat pengujian nyata:** Eksekusi `flutter analyze` dan `flutter test` mengungkap peringatan *nullable type* pada `experience_form.dart` serta `SnackBar` pasca-login yang menutupi tombol `Perbarui` saat uji `PATCH`; keduanya diperbaiki hingga `dart format`, `flutter analyze`, dan seluruh 21 pengujian lulus.
+  - **Verifikasi manual:** Meninjau langsung jawaban reflektif, menguji alur *end-to-end* terhadap server Django (termasuk uji hapus token untuk `401`), memastikan `*.g.dart` diabaikan Git, serta memverifikasi CI GitHub Actions hijau dan artefak `app-release-apk` sebelum `git push`.
